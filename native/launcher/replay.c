@@ -360,6 +360,29 @@ static const char *shader_source(const char *src, GLint *n)
 	}
 	static int told;
 	if (fixed && !told) { told = 1; LOGI("pdk gl: stray tokens after #else/#endif blanked in a shader (logged once)"); }
+	/* Adreno 220 takes a default precision for float and int only ("Default Precision
+	   Qualifier: invalid type"), though GLSL ES 1.00 (4.5.3) allows one for samplers too.
+	   Skia, and so Flutter, opens every fragment shader with `precision mediump sampler2D;`,
+	   and on a TouchPad every one failed: the app ran, and drew black (2026-12-28). The
+	   statement is blanked; samplers already default to lowp, which the driver runs at the
+	   same precision. */
+	int samplers = 0;
+	for (char *p = src_copy; (p = strstr(p, "precision")); ) {
+		char *q = p + 9;
+		if (p > src_copy && (p[-1] == '_' || (p[-1] | 32) - 'a' < 26u || p[-1] - '0' < 10u)) { p = q; continue; }
+		while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+		size_t k = !strncmp(q, "lowp", 4) ? 4 : !strncmp(q, "mediump", 7) ? 7 : !strncmp(q, "highp", 5) ? 5 : 0;
+		if (!k || (q[k] != ' ' && q[k] != '\t' && q[k] != '\n' && q[k] != '\r')) { p = q; continue; }
+		for (q += k; *q == ' ' || *q == '\t' || *q == '\n' || *q == '\r'; q++) {}
+		if (strncmp(q, "sampler", 7)) { p = q; continue; }
+		for (q += 7; *q == '_' || (*q | 32) - 'a' < 26u || *q - '0' < 10u; q++) {}
+		while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+		if (*q != ';') { p = q; continue; }
+		for (; p <= q; p++) if (*p != '\n' && *p != '\r') *p = ' ';
+		samplers = 1;
+	}
+	static int told_samplers;
+	if (samplers && !told_samplers) { told_samplers = 1; LOGI("pdk gl: default precisions for samplers blanked in a shader (logged once)"); }
 	return src_copy;
 }
 

@@ -75,11 +75,18 @@ static void child_setup(void) {
   setenv("LUNACY_PDK_SCREEN_H", size, 1), setenv("FLUTTER_WEBOS_SCREEN_H", size, 1);
 }
 
-// Lunacy's preload reruns an execv through its emulator; a device runs our own loader.
+// A device runs our own loader. So does Lunacy where it runs ARM programs natively, through
+// its loader (LUNACY_PDK_REEXEC): its preload would hand the program to that loader, which is
+// soft-float and refuses these hard-float programs ("cannot open shared object file"; a
+// Surface Duo, 2026-12-28), while lib/ld, which names no loader, it leaves to the kernel.
+// Under Lunacy's emulator the preload reruns the program through qemu, which reads lib/ld
+// from the program; there the kernel must not run lib/ld itself, or Android's seccomp
+// filter kills it (SIGSYS, on a Pixel Tablet).
 static void execute(const char *program) {
   char *direct[] = {(char *)program, NULL};
   char *loader[] = {"lib/ld", "--library-path", "lib", (char *)program, NULL};
-  char **run = lunacy ? direct : loader;
+  const char *rerun = getenv("LUNACY_PDK_REEXEC");
+  char **run = rerun && strstr(rerun, "qemu") ? direct : loader;
   execv(run[0], run);
   printf("cannot run %s\n", program);
   _exit(127);
